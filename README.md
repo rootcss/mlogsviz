@@ -4,45 +4,49 @@
 
 ## Features
 
+- Input support:
+  - plain text logs: `.log`
+  - gzip-compressed logs: `.log.gz` (auto-detected by extension)
 - Multi-section `Log Info` analysis:
   - `clients`, `connections`, `connstats`, `cursors`, `distinct`, `queries`, `restarts`, `rsinfo`, `rsstate`, `sharding`, `errors`, `migrations`, `storagestats`, `transactions`, `tsort`
 - Interactive tables:
   - filter rows
   - click column headers to sort and reverse sort
+  - numeric-aware sorting across all sections
 - Visuals:
   - timed operation scatter plot
   - per-minute throughput chart
 - Multi-log input support (`logfile [logfile ...]`)
 - Self-contained HTML output (no external JS/CSS)
+- All sub-tabs are always shown; tabs without data are visible but disabled.
 
 ## Installation
 
-### Run directly from source
+### Local setup (uv)
 
 ```bash
-python3 mlogviz.py --help
+uv sync --extra dev
+uv run mlogviz --help
 ```
 
-### Install as a local CLI
+### Run via entry script
 
 ```bash
-cd mongo-logs-viz
-uv sync
-uv run mlogviz --help
+uv run python mlogviz.py --help
 ```
 
 ## Quick start
 
 ```bash
-python3 mlogviz.py \
-  /path/to/mongodb.log \
+uv run mlogviz \
+  /path/to/mongodb.log /path/to/mongodb.log.gz \
   --output /path/to/report.html
 ```
 
 Disable browser auto-open:
 
 ```bash
-python3 mlogviz.py \
+uv run mlogviz \
   /path/to/mongodb.log \
   --no-open
 ```
@@ -65,5 +69,6 @@ python3 mlogviz.py \
 - [Data Contracts](docs/DATA_CONTRACTS.md)
 - [Development Guide](docs/DEVELOPMENT.md)
 - [Testing Guide](docs/TESTING.md)
+- [Demo Assets](docs/DEMO.md)
 - [Agent Guide](AGENTS.md)
 - [Claude Guide](CLAUDE.md)
