@@ -22,24 +22,34 @@
 
 ## Installation
 
-### Local setup (uv)
+### Install as a global CLI (recommended)
+
+```bash
+uv tool install .
+mlogviz --help
+```
+
+This installs the `mlogviz` binary on your `PATH`, so you can run it from any directory.
+
+Alternative with `pipx`:
+
+```bash
+pipx install .
+mlogviz --help
+```
+
+### Local development setup
 
 ```bash
 uv sync --extra dev
 uv run mlogviz --help
 ```
 
-### Run via entry script
-
-```bash
-uv run python mlogviz.py --help
-```
-
 ## Quick start
 
 ```bash
 uv run mlogviz \
-  /path/to/mongodb.log /path/to/mongodb.log.gz \
+  /path/to/mongodb.log (or /path/to/mongodb.log.gz) \
   --output /path/to/report.html
 ```
 
@@ -51,9 +61,16 @@ uv run mlogviz \
   --no-open
 ```
 
+## Demo screenshots
+
+![Demo report overview](demo/readme1.png)
+
+![Demo report insights](demo/readme2.png)
+
 ## Project layout
 
 - `mlogviz.py`: executable entrypoint
+- `mlogviz/__main__.py`: module entrypoint (`python -m mlogviz`)
 - `mlogviz/cli.py`: CLI parsing and orchestration
 - `mlogviz/parser.py`: log line parsing
 - `mlogviz/analytics.py`: section computations

@@ -1,9 +1,23 @@
 # CLI Reference
 
+## Install
+
+Install a globally available binary:
+
+```bash
+uv tool install .
+```
+
+Then run from anywhere:
+
+```bash
+mlogviz --help
+```
+
 ## Command
 
 ```bash
-uv run mlogviz [options] logfile [logfile ...]
+mlogviz [options] logfile [logfile ...]
 ```
 
 Accepted input extensions:

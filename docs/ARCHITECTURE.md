@@ -20,6 +20,7 @@ Top-level object includes:
 
 - `meta`
 - `logInfo` sections
+- `experimental` sections
 - `scatter`
 - `throughput`
 

@@ -25,3 +25,10 @@ def test_report_contains_click_header_sort_and_no_sort_dropdown(tmp_path: Path) 
     assert "Sort by <select" not in html
     assert "subtab-btn:disabled" in html
     assert "Filter rows" in html
+    assert 'data-tab="experimental"' in html
+    assert "experimentalSubtabs" in html
+    assert "exp-query-risk-chart" in html
+    assert "exp-minute-regressions-chart" in html
+    assert "exp-tenant-hotspots-chart" in html
+    assert 'id="plotSelection"' in html
+    assert 'scatterCanvas.addEventListener("click"' in html

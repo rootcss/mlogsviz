@@ -37,6 +37,10 @@ def test_summarize_returns_expected_sections(tmp_path: Path) -> None:
     assert out["logInfo"]["connections"]["summary"]["total opened"] == 1
     assert out["logInfo"]["queries"]
     assert out["logInfo"]["transactions"]
+    assert "experimental" in out
+    assert out["experimental"]["queryRisk"]["rows"]
+    assert out["experimental"]["minuteRegressions"]["rows"]
+    assert out["experimental"]["tenantHotspots"]["rows"]
 
     query_row = out["logInfo"]["queries"][0]
     expected_cols = {

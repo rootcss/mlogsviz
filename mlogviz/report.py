@@ -55,10 +55,17 @@ canvas{width:100%;max-width:100%;border:1px solid #d7ded8;border-radius:8px;back
 .legend-count{font-size:11px;color:#5b685f}
 .plot-tip{position:absolute;pointer-events:none;background:#163025;color:#eef6f1;font-size:11px;padding:6px 8px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,.25);display:none;max-width:360px}
 .plot-help{font-size:12px;color:#4a5a51;margin-bottom:6px}
+.plot-main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:start}
+.plot-selection{border:1px solid #d7ded8;border-radius:8px;background:#fff;padding:10px;position:sticky;top:12px}
+.plot-selection h4{margin:0 0 8px 0;font-size:14px}
+.plot-selection .meta{font-size:12px;color:#49584f;line-height:1.4;margin-bottom:8px}
+.plot-selection pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;background:#f7faf8;border:1px solid #e7ece8;border-radius:6px;padding:8px;max-height:300px;overflow:auto;font-size:11px;line-height:1.3}
 @media (max-width:900px){
   .wrap{padding:12px}
   .tab-btn{font-size:12px;padding:7px 12px}
   .table-wrap{max-height:460px}
+  .plot-main{grid-template-columns:1fr}
+  .plot-selection{position:static}
 }
 </style>
 </head>
@@ -69,20 +76,25 @@ canvas{width:100%;max-width:100%;border:1px solid #d7ded8;border-radius:8px;back
 <button class="tab-btn active" data-tab="overview">Overview</button>
 <button class="tab-btn" data-tab="loginfo">Log Info</button>
 <button class="tab-btn" data-tab="visuals">Query Plot</button>
+<button class="tab-btn" data-tab="experimental">Experimental</button>
 </div>
 <section id="overview" class="tab-content active">
 <div id="overviewCards" class="grid"></div>
 <h3>Metadata</h3><div class="table-wrap"><table id="metaTable"></table></div>
 </section>
 <section id="loginfo" class="tab-content"><h2>Log Info</h2><div id="logInfoSubtabs" class="subtabs"></div><div id="logInfoPanels"></div></section>
+<section id="experimental" class="tab-content"><h2>Experimental</h2><div id="experimentalSubtabs" class="subtabs"></div><div id="experimentalPanels"></div></section>
 <section id="visuals" class="tab-content">
 <div class="controls">
 <label>Group By <select id="groupBy"><option value="namespace">namespace</option><option value="operation">operation</option><option value="component">component</option></select></label>
 <label><input id="logScale" type="checkbox" checked> log y-scale</label><span id="plotMeta"></span>
 <label>Y Focus <select id="yFocus"><option value="100">full</option><option value="99" selected>p99</option><option value="95">p95</option></select></label>
 </div>
-<div class="plot-help">Plot tips: hover points for details, click legend chips to hide/show series, use Y Focus for outliers.</div>
+<div class="plot-help">Plot tips: hover for preview, click a point for full details, click legend chips to hide/show series, use Y Focus for outliers.</div>
+<div class="plot-main">
 <div class="plot-wrap"><canvas id="scatter" width="1180" height="520"></canvas><div id="plotTip" class="plot-tip"></div></div>
+<aside id="plotSelection" class="plot-selection"><h4>Selected Point</h4><div class="meta">Click a point to inspect the full query/log line here.</div></aside>
+</div>
 <div id="plotLegend" class="plot-legend"></div>
 <h3>Timed Events Per Minute</h3><canvas id="throughput" width="1180" height="280"></canvas>
 <h3>Top Slow Events</h3><div id="topSlowHolder"></div>
@@ -92,6 +104,8 @@ canvas{width:100%;max-width:100%;border:1px solid #d7ded8;border-radius:8px;back
 <script>
 const DATA=JSON.parse(document.getElementById("report-data").textContent);
 const SECTION_LABELS={clients:"clients",connections:"connections",connstats:"connstats",cursors:"cursors",distinct:"distinct",queries:"queries",restarts:"restarts",rsinfo:"rsinfo",rsstate:"rsstate",sharding:"sharding",errors:"errors",migrations:"migrations",storagestats:"storagestats",transactions:"transactions",tsort:"tsort"};
+const EXPERIMENTAL_LABELS={queryRisk:"query risk",minuteRegressions:"minute regressions",tenantHotspots:"tenant hotspots"};
+const EXPERIMENTAL_DATA=DATA.experimental||{queryRisk:{rows:[]},minuteRegressions:{summary:{},rows:[]},tenantHotspots:{summary:{},rows:[]}};
 const fmtDate=v=>{if(!v)return"n/a";const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleString()};
 const fmtNum=v=>typeof v==="number"?v.toLocaleString():String(v??"");
 
@@ -283,6 +297,82 @@ if(firstEnabled){
   if(firstPanel){firstPanel.classList.add("active");renderSection(firstEnabled);} 
 }
 
+function hasExperimentalData(s){
+  if(s==="queryRisk") return (EXPERIMENTAL_DATA.queryRisk?.rows||[]).length>0;
+  if(s==="minuteRegressions") return (EXPERIMENTAL_DATA.minuteRegressions?.rows||[]).length>0;
+  if(s==="tenantHotspots") return (EXPERIMENTAL_DATA.tenantHotspots?.rows||[]).length>0;
+  return false;
+}
+
+const experimentalSections=Object.keys(EXPERIMENTAL_LABELS);
+const experimentalSubtabs=document.getElementById("experimentalSubtabs");
+const experimentalPanels=document.getElementById("experimentalPanels");
+let firstExperimental=null;
+for(const s of experimentalSections){
+  const enabled=hasExperimentalData(s);
+  if(enabled&&firstExperimental===null) firstExperimental=s;
+  const b=document.createElement("button");
+  b.className="subtab-btn";
+  b.dataset.experimental=s;
+  b.textContent=EXPERIMENTAL_LABELS[s]||s;
+  b.disabled=!enabled;
+  experimentalSubtabs.appendChild(b);
+  const p=document.createElement("div");
+  p.id=`experimental-${s}`;
+  p.className="subtab-content";
+  experimentalPanels.appendChild(p);
+}
+if(firstExperimental===null && experimentalSections.length) firstExperimental=experimentalSections[0];
+
+function renderExperimentalSection(s){
+  const p=document.getElementById(`experimental-${s}`);
+  if(!p||p.dataset.rendered==="1") return;
+
+  if(s==="queryRisk"){
+    const rows=EXPERIMENTAL_DATA.queryRisk?.rows||[];
+    if(!rows.length){p.innerHTML="<div class='empty-note'>no query risk data found.</div>";p.dataset.rendered="1";return;}
+    const top=rows.slice(0,12);
+    const worst=top[0];
+    p.innerHTML=`<div class='grid'><div class='card'><div class='k'>groups ranked</div><div class='v'>${fmtNum(rows.length)}</div></div><div class='card'><div class='k'>highest risk score</div><div class='v'>${fmtNum(worst.riskScore)}</div></div><div class='card'><div class='k'>top namespace</div><div class='v' style='font-size:14px'>${worst.namespace}</div></div></div><h3>Top Query Risk Groups</h3><canvas id='exp-query-risk-chart' width='1180' height='460'></canvas><p class='mono'>risk score = p95(ms) * count</p>`;
+    drawRankedBars(document.getElementById("exp-query-risk-chart"),top.map(r=>({label:`${r.namespace} | ${r.operation}`,value:Number(r.riskScore||0)})),"risk score","#b56576");
+  }
+  else if(s==="minuteRegressions"){
+    const summary=EXPERIMENTAL_DATA.minuteRegressions?.summary||{};
+    const rows=EXPERIMENTAL_DATA.minuteRegressions?.rows||[];
+    if(!rows.length){p.innerHTML="<div class='empty-note'>no minute regression data found.</div>";p.dataset.rendered="1";return;}
+    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${typeof v==='number'?fmtNum(v):v}</div></div>`).join("")}</div><h3>Minute Regression Timeline</h3><canvas id='exp-minute-regressions-chart' width='1180' height='420'></canvas><p class='mono'>Green bars: query count, orange line: p95 latency, red dots: spike minutes.</p>`;
+    drawMinuteRegression(document.getElementById("exp-minute-regressions-chart"),rows);
+  }
+  else if(s==="tenantHotspots"){
+    const summary=EXPERIMENTAL_DATA.tenantHotspots?.summary||{};
+    const rows=EXPERIMENTAL_DATA.tenantHotspots?.rows||[];
+    if(!rows.length){p.innerHTML="<div class='empty-note'>no tenant hotspot data found.</div>";p.dataset.rendered="1";return;}
+    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${typeof v==='number'?fmtNum(v):v}</div></div>`).join("")}</div><h3>Tenant Duration Share</h3><canvas id='exp-tenant-hotspots-chart' width='1180' height='460'></canvas><p class='mono'>Top tenants ranked by duration share (% of total timed query duration).</p>`;
+    drawRankedBars(document.getElementById("exp-tenant-hotspots-chart"),rows.slice(0,12).map(r=>({label:String(r.tenant),value:Number(r["durationShare%"]||0)})),"duration share (%)","#355070");
+  }
+
+  p.dataset.rendered="1";
+}
+
+for(const b of document.querySelectorAll("#experimentalSubtabs .subtab-btn")){
+  b.addEventListener("click",()=>{
+    if(b.disabled) return;
+    const n=b.dataset.experimental;
+    document.querySelectorAll("#experimentalSubtabs .subtab-btn").forEach(x=>x.classList.remove("active"));
+    document.querySelectorAll("#experimentalPanels .subtab-content").forEach(x=>x.classList.remove("active"));
+    b.classList.add("active");
+    const p=document.getElementById(`experimental-${n}`);
+    p.classList.add("active");
+    renderExperimentalSection(n);
+  });
+}
+if(firstExperimental){
+  const firstBtn=[...document.querySelectorAll("#experimentalSubtabs .subtab-btn")].find(b=>b.dataset.experimental===firstExperimental);
+  const firstPanel=document.getElementById(`experimental-${firstExperimental}`);
+  if(firstBtn) firstBtn.classList.add("active");
+  if(firstPanel){firstPanel.classList.add("active");renderExperimentalSection(firstExperimental);}
+}
+
 for(const b of document.querySelectorAll(".tab-btn")){
   b.addEventListener("click",()=>{
     const n=b.dataset.tab;
@@ -294,11 +384,12 @@ for(const b of document.querySelectorAll(".tab-btn")){
 }
 
 function colorOf(k){const p=["#2a9d8f","#e76f51","#264653","#f4a261","#1d3557","#457b9d","#a8dadc","#e63946","#588157","#6a4c93"];let h=0;for(let i=0;i<k.length;i++)h=(h*31+k.charCodeAt(i))>>>0;return p[h%p.length]}
-const scatterState={allRows:[],rows:[],visible:new Set(),hoverIndex:-1,pad:{left:64,right:20,top:16,bottom:44},xMin:0,xMax:1,yMin:1,yMax:1,groupBy:"namespace",logScale:true};
+const scatterState={allRows:[],rows:[],visible:new Set(),hoverIndex:-1,selectedId:null,pad:{left:64,right:20,top:16,bottom:44},xMin:0,xMax:1,yMin:1,yMax:1,groupBy:"namespace",logScale:true};
 const scatterCanvas=document.getElementById("scatter");
 const scatterCtx=scatterCanvas.getContext("2d");
 const scatterLegend=document.getElementById("plotLegend");
 const plotTip=document.getElementById("plotTip");
+const plotSelection=document.getElementById("plotSelection");
 
 function percentileOf(values,pct){
   if(!values.length)return 0;
@@ -314,6 +405,39 @@ function formatMs(v){
   const n=Number(v||0);
   if(n>=1000) return `${(n/1000).toFixed(2)}s`;
   return `${n.toLocaleString()}ms`;
+}
+
+function escapeHtml(value){
+  return String(value??"")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;")
+    .replaceAll("'","&#39;");
+}
+
+function formatDetailText(value){
+  const raw=String(value??"").trim();
+  if(!raw) return "";
+  if(!(raw.startsWith("{")||raw.startsWith("["))) return raw;
+  try{
+    return JSON.stringify(JSON.parse(raw),null,2);
+  }catch{
+    return raw;
+  }
+}
+
+function renderSelectedPoint(row){
+  if(!row){
+    plotSelection.innerHTML="<h4>Selected Point</h4><div class='meta'>Click a point to inspect the full query/log line here.</div>";
+    return;
+  }
+  const pointKey=escapeHtml(row.k||"unknown");
+  const operation=escapeHtml(row.operation||"unknown");
+  const namespace=escapeHtml(row.namespace||"unknown");
+  const detail=escapeHtml(formatDetailText(row.detail||row.pattern||row.message||""));
+  const timeLabel=escapeHtml(fmtDate(row.ts));
+  plotSelection.innerHTML=`<h4>Selected Point</h4><div class='meta'><div><b>${pointKey}</b></div><div>${timeLabel}</div><div>${escapeHtml(formatMs(row.y))} | ${operation} | ${namespace}</div></div><pre class="mono">${detail}</pre>`;
 }
 
 function buildLegend(rows){
@@ -408,7 +532,7 @@ function drawScatter(){
     document.getElementById("plotMeta").textContent="";
     return;
   }
-  const allRows=pts.map(p=>({...p,t:new Date(p.ts).getTime(),y:Number(p.duration||0),k:String(p[g]||"unknown")})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.y)&&p.y>=0);
+  const allRows=pts.map((p,i)=>({...p,id:Number.isInteger(p.id)?p.id:i,t:new Date(p.ts).getTime(),y:Number(p.duration||0),k:String(p[g]||"unknown")})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.y)&&p.y>=0);
   scatterState.allRows=allRows;
   buildLegend(allRows);
   const rows=allRows.filter(r=>scatterState.visible.has(r.k));
@@ -435,6 +559,14 @@ function drawScatter(){
     scatterCtx.fill();
   }
   scatterCtx.globalAlpha=1;
+  const selected=scatterState.selectedId===null?null:rows.find(r=>r.id===scatterState.selectedId);
+  if(selected){
+    scatterCtx.strokeStyle="#111";
+    scatterCtx.lineWidth=1.5;
+    scatterCtx.beginPath();
+    scatterCtx.arc(scatterX(selected.t),scatterY(Math.min(selected.y,scatterState.yMax)),5.2,0,Math.PI*2);
+    scatterCtx.stroke();
+  }
   const clipped=rows.filter(r=>r.y>scatterState.yMax).length;
   const focusLabel=yFocusPct===100?"full":`p${yFocusPct}`;
   document.getElementById("plotMeta").textContent=`${rows.length.toLocaleString()} points, ${scatterState.visible.size.toLocaleString()} series, y=${focusLabel}${clipped?`, clipped ${clipped.toLocaleString()}`:""}`;
@@ -491,7 +623,101 @@ scatterCanvas.addEventListener("mouseleave",()=>{
   }
   plotTip.style.display="none";
 });
+
+scatterCanvas.addEventListener("click",ev=>{
+  if(!scatterState.rows.length) return;
+  const idx=scatterPointFromEvent(ev);
+  if(idx<0) return;
+  const row=scatterState.rows[idx];
+  scatterState.selectedId=row.id;
+  renderSelectedPoint(row);
+  drawScatter();
+});
 function drawThroughput(){const c=document.getElementById("throughput"),ctx=c.getContext("2d"),rows=DATA.throughput;ctx.clearRect(0,0,c.width,c.height);if(!rows.length){ctx.fillText("No throughput data.",20,40);return}const pad={left:56,right:12,top:12,bottom:32},w=c.width-pad.left-pad.right,h=c.height-pad.top-pad.bottom,max=Math.max(...rows.map(r=>r.count),1),bw=Math.max(1,w/rows.length);ctx.strokeStyle="#d7ded8";ctx.strokeRect(pad.left,pad.top,w,h);for(let i=0;i<rows.length;i++){const x=pad.left+i*bw,bh=(rows[i].count/max)*h;ctx.fillStyle="#40916c";ctx.fillRect(x,pad.top+h-bh,Math.max(1,bw-1),bh)}}
+function drawRankedBars(canvas,rows,valueLabel,color){
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!rows.length){ctx.fillStyle="#5b685f";ctx.fillText("No data.",20,30);return;}
+  const pad={left:260,right:90,top:16,bottom:20};
+  const w=canvas.width-pad.left-pad.right;
+  const h=canvas.height-pad.top-pad.bottom;
+  const max=Math.max(...rows.map(r=>Number(r.value)||0),1);
+  const rowH=Math.max(18,Math.floor(h/rows.length));
+  ctx.strokeStyle="#d7ded8";
+  ctx.strokeRect(pad.left,pad.top,w,h);
+  ctx.font="11px var(--font-main)";
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i];
+    const y=pad.top+i*rowH+2;
+    const val=Number(r.value)||0;
+    const bw=(val/max)*w;
+    ctx.fillStyle=i%2===0?"#f7faf8":"#f1f6f3";
+    ctx.fillRect(pad.left,y,w,rowH-4);
+    ctx.fillStyle=color;
+    ctx.fillRect(pad.left,y,Math.max(1,bw),rowH-4);
+    ctx.fillStyle="#23352a";
+    ctx.textAlign="right";
+    ctx.textBaseline="middle";
+    const label=String(r.label||"unknown");
+    const maxChars=42;
+    ctx.fillText(label.length>maxChars?`${label.slice(0,maxChars-1)}...`:label,pad.left-8,y+(rowH-4)/2);
+    ctx.textAlign="left";
+    ctx.fillText(`${fmtNum(Math.round(val*100)/100)} ${valueLabel}`,pad.left+Math.min(bw+8,w-74),y+(rowH-4)/2);
+  }
+}
+function drawMinuteRegression(canvas,rows){
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!rows.length){ctx.fillStyle="#5b685f";ctx.fillText("No data.",20,30);return;}
+  const pts=rows.slice(Math.max(0,rows.length-80));
+  const pad={left:54,right:34,top:16,bottom:44};
+  const w=canvas.width-pad.left-pad.right;
+  const h=canvas.height-pad.top-pad.bottom;
+  const maxCount=Math.max(...pts.map(r=>Number(r.count)||0),1);
+  const maxP95=Math.max(...pts.map(r=>Number(r["p95 (ms)"])||0),1);
+  ctx.strokeStyle="#d7ded8";
+  ctx.strokeRect(pad.left,pad.top,w,h);
+  const step=Math.max(1,w/Math.max(1,pts.length));
+  for(let i=0;i<pts.length;i++){
+    const r=pts[i];
+    const x=pad.left+i*step;
+    const barH=((Number(r.count)||0)/maxCount)*h;
+    ctx.fillStyle="#40916c";
+    ctx.fillRect(x,pad.top+h-barH,Math.max(1,step-1),barH);
+  }
+  ctx.strokeStyle="#e76f51";
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  for(let i=0;i<pts.length;i++){
+    const r=pts[i];
+    const x=pad.left+i*step+Math.max(1,step-1)/2;
+    const y=pad.top+h-(((Number(r["p95 (ms)"])||0)/maxP95)*h);
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  for(let i=0;i<pts.length;i++){
+    const r=pts[i];
+    if(!r.isSpike) continue;
+    const x=pad.left+i*step+Math.max(1,step-1)/2;
+    const y=pad.top+h-(((Number(r["p95 (ms)"])||0)/maxP95)*h);
+    ctx.fillStyle="#c1121f";
+    ctx.beginPath();
+    ctx.arc(x,y,3.3,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.fillStyle="#4a5a51";
+  ctx.font="11px var(--font-main)";
+  ctx.textAlign="left";
+  ctx.fillText(`count max ${fmtNum(maxCount)}`,pad.left,pad.top+h+18);
+  ctx.fillText(`p95 max ${fmtNum(maxP95)}ms`,pad.left+150,pad.top+h+18);
+  const n=Math.min(pts.length,7);
+  for(let i=0;i<n;i++){
+    const idx=Math.round((i/(n-1||1))*(pts.length-1));
+    const x=pad.left+idx*step;
+    const label=fmtDate(pts[idx].minute);
+    ctx.fillText(label,x,pad.top+h+34);
+  }
+}
 document.getElementById("groupBy").addEventListener("change",drawScatter);
 document.getElementById("logScale").addEventListener("change",drawScatter);
 document.getElementById("yFocus").addEventListener("change",drawScatter);

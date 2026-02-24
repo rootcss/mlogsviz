@@ -39,3 +39,11 @@ Notes:
 
 - `scatter`: list of timed operation points
 - `throughput`: per-minute aggregate rows
+
+## `experimental`
+
+Additive insights payload:
+
+- `queryRisk.rows`: grouped query risk ranking (`riskScore`, p95, frequency, total time)
+- `minuteRegressions.summary`, `minuteRegressions.rows`: minute-level p95/count deltas and spike markers
+- `tenantHotspots.summary`, `tenantHotspots.rows`: tenant-level query load and latency share

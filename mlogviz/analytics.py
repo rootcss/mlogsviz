@@ -2,6 +2,7 @@ import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import datetime
+import json
 from typing import Any
 
 from .constants import QUERY_SORT_MAP, SECTION_FLAGS
@@ -48,6 +49,155 @@ def _driver_key(event: Event) -> tuple[str, str, str]:
     version = str(driver.get("version") or "unknown")
     app_name = str(app.get("name") or "")
     return (name, version, app_name)
+
+
+def _tenant_key(namespace: str) -> str:
+    if not namespace or namespace == "unknown":
+        return "unknown"
+    if "." not in namespace:
+        return namespace
+    return namespace.split(".", 1)[0]
+
+
+def _event_detail(event: Event) -> str:
+    if event.is_query_like:
+        command = event.attrs.get("command")
+        if command is not None:
+            return json.dumps(command, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        for key in ("query", "filter", "q", "pipeline", "updates", "deletes"):
+            value = event.attrs.get(key)
+            if value is not None:
+                return json.dumps({key: value}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return event.raw
+
+
+def build_experimental_sections(events: list[Event], rounding: int) -> dict[str, Any]:
+    timed_query_events = [e for e in events if e.ts is not None and e.duration_ms is not None and e.is_query_like]
+
+    # 1) Query risk score: prioritize patterns that are both slow and frequent.
+    query_groups: defaultdict[tuple[str, str, str], list[int]] = defaultdict(list)
+    for e in timed_query_events:
+        query_groups[(e.namespace, e.operation, e.pattern)].append(int(e.duration_ms or 0))
+
+    query_risk_rows: list[dict[str, Any]] = []
+    for (namespace, operation, pattern), durations in query_groups.items():
+        count = len(durations)
+        p95_ms = round(percentile(durations, 95), rounding) if durations else 0
+        sum_ms = sum(durations)
+        risk_score = round(p95_ms * count, rounding)
+        query_risk_rows.append(
+            {
+                "namespace": namespace,
+                "operation": operation,
+                "pattern": pattern,
+                "count": count,
+                "p95 (ms)": p95_ms,
+                "sum (ms)": sum_ms,
+                "riskScore": risk_score,
+            }
+        )
+    query_risk_rows.sort(key=lambda row: (row["riskScore"], row["sum (ms)"], row["count"]), reverse=True)
+
+    # 2) Minute regressions: compare minute-over-minute count and p95 deltas.
+    minute_buckets: defaultdict[str, list[int]] = defaultdict(list)
+    for e in timed_query_events:
+        minute = e.ts.replace(second=0, microsecond=0).isoformat()  # type: ignore[union-attr]
+        minute_buckets[minute].append(int(e.duration_ms or 0))
+
+    minute_rows: list[dict[str, Any]] = []
+    prev_count: int | None = None
+    prev_p95: float | None = None
+    count_spike_threshold_pct = 100.0
+    p95_spike_threshold_pct = 50.0
+
+    for minute in sorted(minute_buckets):
+        durations = minute_buckets[minute]
+        count = len(durations)
+        p95_ms = round(percentile(durations, 95), rounding) if durations else 0
+
+        count_delta_pct = None
+        p95_delta_pct = None
+        if prev_count is not None and prev_count > 0:
+            count_delta_pct = round(((count - prev_count) / prev_count) * 100, 1)
+        if prev_p95 is not None and prev_p95 > 0:
+            p95_delta_pct = round(((p95_ms - prev_p95) / prev_p95) * 100, 1)
+
+        reasons: list[str] = []
+        if count_delta_pct is not None and count_delta_pct >= count_spike_threshold_pct:
+            reasons.append(f"count +{count_delta_pct}%")
+        if p95_delta_pct is not None and p95_delta_pct >= p95_spike_threshold_pct:
+            reasons.append(f"p95 +{p95_delta_pct}%")
+
+        minute_rows.append(
+            {
+                "minute": minute,
+                "count": count,
+                "p95 (ms)": p95_ms,
+                "countDelta%": count_delta_pct,
+                "p95Delta%": p95_delta_pct,
+                "isSpike": bool(reasons),
+                "spikeReason": ", ".join(reasons) if reasons else "",
+            }
+        )
+        prev_count = count
+        prev_p95 = p95_ms
+
+    spike_count = sum(1 for row in minute_rows if row["isSpike"])
+
+    # 3) Tenant hotspots: rank tenants by query time share and p95.
+    tenant_buckets: defaultdict[str, dict[str, Any]] = defaultdict(
+        lambda: {"count": 0, "sum_ms": 0, "durations": [], "namespaces": set()}
+    )
+    total_query_count = len(timed_query_events)
+    total_query_duration = sum(int(e.duration_ms or 0) for e in timed_query_events)
+
+    for e in timed_query_events:
+        tenant = _tenant_key(e.namespace)
+        bucket = tenant_buckets[tenant]
+        bucket["count"] += 1
+        bucket["sum_ms"] += int(e.duration_ms or 0)
+        bucket["durations"].append(int(e.duration_ms or 0))
+        bucket["namespaces"].add(e.namespace)
+
+    tenant_rows: list[dict[str, Any]] = []
+    for tenant, bucket in tenant_buckets.items():
+        count = int(bucket["count"])
+        sum_ms = int(bucket["sum_ms"])
+        durations = list(bucket["durations"])
+        tenant_rows.append(
+            {
+                "tenant": tenant,
+                "timedEvents": count,
+                "namespaces": len(bucket["namespaces"]),
+                "avg (ms)": round(sum_ms / count, rounding) if count else 0,
+                "p95 (ms)": round(percentile(durations, 95), rounding) if durations else 0,
+                "sum (ms)": sum_ms,
+                "countShare%": round((count / total_query_count) * 100, 2) if total_query_count else 0,
+                "durationShare%": round((sum_ms / total_query_duration) * 100, 2) if total_query_duration else 0,
+            }
+        )
+    tenant_rows.sort(key=lambda row: (row["durationShare%"], row["timedEvents"]), reverse=True)
+
+    return {
+        "queryRisk": {"rows": query_risk_rows[:500]},
+        "minuteRegressions": {
+            "summary": {
+                "minutes analyzed": len(minute_rows),
+                "spike minutes": spike_count,
+                "count spike threshold (%)": count_spike_threshold_pct,
+                "p95 spike threshold (%)": p95_spike_threshold_pct,
+            },
+            "rows": minute_rows[:1000],
+        },
+        "tenantHotspots": {
+            "summary": {
+                "total query events": total_query_count,
+                "total query time (ms)": total_query_duration,
+                "tenants": len(tenant_rows),
+            },
+            "rows": tenant_rows[:500],
+        },
+    }
 
 
 def build_log_info_sections(events: list[Event], rounding: int, query_sort: str, tsort: str, parse_errors: int) -> dict[str, Any]:
@@ -366,6 +516,7 @@ def summarize(events: list[Event], total_lines: int, parse_errors: int, args: An
         buckets[minute]["sumDuration"] += int(e.duration_ms or 0)
 
     selected = SECTION_FLAGS.copy()
+    experimental = build_experimental_sections(events, args.rounding)
 
     return {
         "meta": {
@@ -399,14 +550,17 @@ def summarize(events: list[Event], total_lines: int, parse_errors: int, args: An
         "topOperations": [{"key": k, "count": v} for k, v in operation_counts.most_common(20)],
         "scatter": [
             {
+                "id": i,
                 "ts": e.ts.isoformat(),
                 "duration": e.duration_ms,
                 "namespace": e.namespace,
                 "operation": e.operation,
                 "pattern": e.pattern,
                 "component": e.component,
+                "message": e.message,
+                "detail": _event_detail(e),
             }
-            for e in timed
+            for i, e in enumerate(timed)
         ],
         "throughput": [
             {
@@ -416,5 +570,6 @@ def summarize(events: list[Event], total_lines: int, parse_errors: int, args: An
             }
             for minute, bucket in sorted(buckets.items())
         ],
+        "experimental": experimental,
         "logInfo": build_log_info_sections(events, args.rounding, args.sort, args.tsort, parse_errors),
     }
