@@ -1,11 +1,12 @@
 import json
+from html import escape
 from pathlib import Path
 from typing import Any
 
 
 def render_html(data: dict[str, Any], sources: list[Path]) -> str:
-    payload = json.dumps(data, ensure_ascii=True)
-    source_text = "\n".join(str(p) for p in sources)
+    payload = json.dumps(data, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    source_text = escape("\n".join(str(p) for p in sources))
 
     template = """<!doctype html>
 <html lang="en">
@@ -109,7 +110,7 @@ const EXPERIMENTAL_DATA=DATA.experimental||{queryRisk:{rows:[]},minuteRegression
 const fmtDate=v=>{if(!v)return"n/a";const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleString()};
 const fmtNum=v=>typeof v==="number"?v.toLocaleString():String(v??"");
 
-function setSimpleTable(el,cols,rows){el.innerHTML="<thead><tr>"+cols.map(c=>`<th>${c}</th>`).join("")+"</tr></thead><tbody>"+rows.map(r=>"<tr>"+cols.map(c=>`<td class='mono'>${r[c]??""}</td>`).join("")+"</tr>").join("")+"</tbody>"}
+function setSimpleTable(el,cols,rows){el.innerHTML="<thead><tr>"+cols.map(c=>`<th>${escapeHtml(c)}</th>`).join("")+"</tr></thead><tbody>"+rows.map(r=>"<tr>"+cols.map(c=>`<td class='mono'>${escapeHtml(r[c]??"")}</td>`).join("")+"</tr>").join("")+"</tbody>"}
 
 function mountControlledTable(container,id,cols,rows){
   container.innerHTML=`<div class="controls"><input id="${id}-filter" placeholder="Filter rows"><button id="${id}-reset" type="button">Reset</button></div><div class="table-wrap"><table id="${id}"></table></div>`;
@@ -139,7 +140,7 @@ function mountControlledTable(container,id,cols,rows){
       return state.desc?-cmp:cmp;
     });
     const arrow=state.desc?" ↓":" ↑";
-    table.innerHTML="<thead><tr>"+cols.map(c=>`<th class='sortable' data-col='${c}'>${c}${state.sort===c?arrow:""}</th>`).join("")+"</tr></thead><tbody>"+out.map(r=>"<tr>"+cols.map(c=>`<td class='mono'>${r[c]??""}</td>`).join("")+"</tr>").join("")+"</tbody>";
+    table.innerHTML="<thead><tr>"+cols.map(c=>`<th class='sortable' data-col='${escapeHtml(c)}'>${escapeHtml(c)}${state.sort===c?arrow:""}</th>`).join("")+"</tr></thead><tbody>"+out.map(r=>"<tr>"+cols.map(c=>`<td class='mono'>${escapeHtml(r[c]??"")}</td>`).join("")+"</tr>").join("")+"</tbody>";
     table.querySelectorAll("th.sortable").forEach(th=>{
       th.addEventListener("click",()=>{
         const col=th.getAttribute("data-col");
@@ -177,7 +178,7 @@ function hasSectionData(s){
 }
 
 const cards=[["total lines",fmtNum(DATA.meta.totalLines)],["parsed events",fmtNum(DATA.meta.parsedEvents)],["parse errors",fmtNum(DATA.meta.parseErrors)],["start",fmtDate(DATA.meta.start)],["end",fmtDate(DATA.meta.end)],["timed events",fmtNum(DATA.meta.timedEvents)]];
-document.getElementById("overviewCards").innerHTML=cards.map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${v}</div></div>`).join("");
+document.getElementById("overviewCards").innerHTML=cards.map(([k,v])=>`<div class='card'><div class='k'>${escapeHtml(k)}</div><div class='v'>${escapeHtml(v)}</div></div>`).join("");
 setSimpleTable(document.getElementById("metaTable"),["field","value"],[
   {field:"date format",value:DATA.meta["date format"]},
   {field:"timezone",value:DATA.meta["timezone"]},
@@ -214,23 +215,23 @@ function renderSection(s){
 
   if(s==="clients"){
     if(!li.clients.length){p.innerHTML="<div class='empty-note'>no client information found.</div>";p.dataset.rendered="1";return;}
-    p.innerHTML=li.clients.map(row=>`<div class='client-block'><div><b>Driver:</b> ${row.Driver} | <b>Version:</b> ${row.Version}${row.App?` | <b>App:</b> ${row.App}`:""}</div><div style='margin-top:6px'><b>IPs (${row.IPCount}):</b> ${row.IPs.map(ip=>`${ip.ip} (${ip.connections} conns)`).join(", ")}</div></div>`).join("");
+    p.innerHTML=li.clients.map(row=>`<div class='client-block'><div><b>Driver:</b> ${escapeHtml(row.Driver)} | <b>Version:</b> ${escapeHtml(row.Version)}${row.App?` | <b>App:</b> ${escapeHtml(row.App)}`:""}</div><div style='margin-top:6px'><b>IPs (${escapeHtml(row.IPCount)}):</b> ${row.IPs.map(ip=>`${escapeHtml(ip.ip)} (${escapeHtml(ip.connections)} conns)`).join(", ")}</div></div>`).join("");
   }
   else if(s==="connections"){
     const summary=li.connections.summary;
-    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${typeof v==='number'?fmtNum(v):v}</div></div>`).join("")}</div><h3>By IP</h3><div id='con-by-ip'></div>`;
+    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${escapeHtml(k)}</div><div class='v'>${escapeHtml(typeof v==='number'?fmtNum(v):v)}</div></div>`).join("")}</div><h3>By IP</h3><div id='con-by-ip'></div>`;
     mountControlledTable(document.getElementById("con-by-ip"),"tbl-con-by-ip",["ip","opened","closed","dur-avg(s)","dur-min(s)","dur-max(s)"],li.connections.by_ip.map(r=>({...r,opened:fmtNum(r.opened),closed:fmtNum(r.closed)})));
   }
   else if(s==="connstats"){
     const c=li.connstats;
-    p.innerHTML=`<div class='grid'><div class='card'><div class='k'>samples</div><div class='v'>${fmtNum(c.count)}</div></div><div class='card'><div class='k'>min (s)</div><div class='v'>${fmtNum(c.min)}</div></div><div class='card'><div class='k'>max (s)</div><div class='v'>${fmtNum(c.max)}</div></div><div class='card'><div class='k'>avg (s)</div><div class='v'>${fmtNum(c.avg)}</div></div><div class='card'><div class='k'>p95 (s)</div><div class='v'>${fmtNum(c.p95)}</div></div></div>`;
+    p.innerHTML=`<div class='grid'><div class='card'><div class='k'>samples</div><div class='v'>${escapeHtml(fmtNum(c.count))}</div></div><div class='card'><div class='k'>min (s)</div><div class='v'>${escapeHtml(fmtNum(c.min))}</div></div><div class='card'><div class='k'>max (s)</div><div class='v'>${escapeHtml(fmtNum(c.max))}</div></div><div class='card'><div class='k'>avg (s)</div><div class='v'>${escapeHtml(fmtNum(c.avg))}</div></div><div class='card'><div class='k'>p95 (s)</div><div class='v'>${escapeHtml(fmtNum(c.p95))}</div></div></div>`;
   }
   else if(s==="cursors"){
     if(!li.cursors.rows.length){p.innerHTML="<div class='empty-note'>no cursor information found.</div>";p.dataset.rendered="1";return;}
     mountControlledTable(p,"tbl-cursors",["ts","namespace","operation","duration","message"],li.cursors.rows.map(r=>({...r,ts:fmtDate(r.ts),duration:r.duration??"None"})));
   }
   else if(s==="distinct"){
-    p.innerHTML=`<div id='distinct-holder'></div><p class='mono'>distinct couldn't match ${fmtNum(li.distinct.unmatched)} lines</p>`;
+    p.innerHTML=`<div id='distinct-holder'></div><p class='mono'>distinct couldn't match ${escapeHtml(fmtNum(li.distinct.unmatched))} lines</p>`;
     mountControlledTable(document.getElementById("distinct-holder"),"tbl-distinct",["count","message"],li.distinct.rows.map(r=>({...r,count:fmtNum(r.count)})));
   }
   else if(s==="queries"){
@@ -333,21 +334,21 @@ function renderExperimentalSection(s){
     if(!rows.length){p.innerHTML="<div class='empty-note'>no query risk data found.</div>";p.dataset.rendered="1";return;}
     const top=rows.slice(0,12);
     const worst=top[0];
-    p.innerHTML=`<div class='grid'><div class='card'><div class='k'>groups ranked</div><div class='v'>${fmtNum(rows.length)}</div></div><div class='card'><div class='k'>highest risk score</div><div class='v'>${fmtNum(worst.riskScore)}</div></div><div class='card'><div class='k'>top namespace</div><div class='v' style='font-size:14px'>${worst.namespace}</div></div></div><h3>Top Query Risk Groups</h3><canvas id='exp-query-risk-chart' width='1180' height='460'></canvas><p class='mono'>risk score = p95(ms) * count</p>`;
+    p.innerHTML=`<div class='grid'><div class='card'><div class='k'>groups ranked</div><div class='v'>${escapeHtml(fmtNum(rows.length))}</div></div><div class='card'><div class='k'>highest risk score</div><div class='v'>${escapeHtml(fmtNum(worst.riskScore))}</div></div><div class='card'><div class='k'>top namespace</div><div class='v' style='font-size:14px'>${escapeHtml(worst.namespace)}</div></div></div><h3>Top Query Risk Groups</h3><canvas id='exp-query-risk-chart' width='1180' height='460'></canvas><p class='mono'>risk score = p95(ms) * count</p>`;
     drawRankedBars(document.getElementById("exp-query-risk-chart"),top.map(r=>({label:`${r.namespace} | ${r.operation}`,value:Number(r.riskScore||0)})),"risk score","#b56576");
   }
   else if(s==="minuteRegressions"){
     const summary=EXPERIMENTAL_DATA.minuteRegressions?.summary||{};
     const rows=EXPERIMENTAL_DATA.minuteRegressions?.rows||[];
     if(!rows.length){p.innerHTML="<div class='empty-note'>no minute regression data found.</div>";p.dataset.rendered="1";return;}
-    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${typeof v==='number'?fmtNum(v):v}</div></div>`).join("")}</div><h3>Minute Regression Timeline</h3><canvas id='exp-minute-regressions-chart' width='1180' height='420'></canvas><p class='mono'>Green bars: query count, orange line: p95 latency, red dots: spike minutes.</p>`;
+    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${escapeHtml(k)}</div><div class='v'>${escapeHtml(typeof v==='number'?fmtNum(v):v)}</div></div>`).join("")}</div><h3>Minute Regression Timeline</h3><canvas id='exp-minute-regressions-chart' width='1180' height='420'></canvas><p class='mono'>Green bars: query count, orange line: p95 latency, red dots: spike minutes.</p>`;
     drawMinuteRegression(document.getElementById("exp-minute-regressions-chart"),rows);
   }
   else if(s==="tenantHotspots"){
     const summary=EXPERIMENTAL_DATA.tenantHotspots?.summary||{};
     const rows=EXPERIMENTAL_DATA.tenantHotspots?.rows||[];
     if(!rows.length){p.innerHTML="<div class='empty-note'>no tenant hotspot data found.</div>";p.dataset.rendered="1";return;}
-    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${k}</div><div class='v'>${typeof v==='number'?fmtNum(v):v}</div></div>`).join("")}</div><h3>Tenant Duration Share</h3><canvas id='exp-tenant-hotspots-chart' width='1180' height='460'></canvas><p class='mono'>Top tenants ranked by duration share (% of total timed query duration).</p>`;
+    p.innerHTML=`<div class='grid'>${Object.entries(summary).map(([k,v])=>`<div class='card'><div class='k'>${escapeHtml(k)}</div><div class='v'>${escapeHtml(typeof v==='number'?fmtNum(v):v)}</div></div>`).join("")}</div><h3>Tenant Duration Share</h3><canvas id='exp-tenant-hotspots-chart' width='1180' height='460'></canvas><p class='mono'>Top tenants ranked by duration share (% of total timed query duration).</p>`;
     drawRankedBars(document.getElementById("exp-tenant-hotspots-chart"),rows.slice(0,12).map(r=>({label:String(r.tenant),value:Number(r["durationShare%"]||0)})),"duration share (%)","#355070");
   }
 
@@ -451,7 +452,7 @@ function buildLegend(rows){
     for(const k of [...scatterState.visible]) if(!valid.has(k)) scatterState.visible.delete(k);
     if(!scatterState.visible.size) for(const [k] of ordered) scatterState.visible.add(k);
   }
-  scatterLegend.innerHTML=ordered.map(([k,count])=>`<button class="legend-btn ${scatterState.visible.has(k)?"":"off"}" data-key="${encodeURIComponent(k)}" type="button"><span class="legend-swatch" style="background:${colorOf(k)}"></span><span>${k}</span><span class="legend-count">${count.toLocaleString()}</span></button>`).join("");
+  scatterLegend.innerHTML=ordered.map(([k,count])=>`<button class="legend-btn ${scatterState.visible.has(k)?"":"off"}" data-key="${encodeURIComponent(k)}" type="button"><span class="legend-swatch" style="background:${colorOf(k)}"></span><span>${escapeHtml(k)}</span><span class="legend-count">${escapeHtml(count.toLocaleString())}</span></button>`).join("");
   scatterLegend.querySelectorAll(".legend-btn").forEach(btn=>{
     btn.addEventListener("click",()=>{
       const key=decodeURIComponent(btn.getAttribute("data-key")||"");
@@ -609,7 +610,7 @@ scatterCanvas.addEventListener("mousemove",ev=>{
     scatterCtx.stroke();
   }
   const row=scatterState.rows[idx];
-  plotTip.innerHTML=`<div><b>${row.k}</b></div><div>${fmtDate(row.ts)}</div><div>${formatMs(row.y)} | ${row.operation||"unknown"} | ${row.namespace||"unknown"}</div>`;
+  plotTip.innerHTML=`<div><b>${escapeHtml(row.k)}</b></div><div>${escapeHtml(fmtDate(row.ts))}</div><div>${escapeHtml(formatMs(row.y))} | ${escapeHtml(row.operation||"unknown")} | ${escapeHtml(row.namespace||"unknown")}</div>`;
   plotTip.style.display="block";
   const parentRect=scatterCanvas.parentElement.getBoundingClientRect();
   plotTip.style.left=`${ev.clientX-parentRect.left+12}px`;
