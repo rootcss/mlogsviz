@@ -26,6 +26,7 @@
 
 ```bash
 uv tool install .
+mlogviz --version
 mlogviz --help
 ```
 
@@ -35,6 +36,7 @@ Alternative with `pipx`:
 
 ```bash
 pipx install .
+mlogviz --version
 mlogviz --help
 ```
 
